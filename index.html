@@ -89,6 +89,9 @@
             constructor(file) {
                 this.file = file;
                 this.encType = 0;
+                this.isUnicode = false;
+                this.nbtEntrySize = 24;
+                this.bbtEntrySize = 16;
             }
 
             async init() {
@@ -100,7 +103,10 @@
 
                 const wVer = view.getUint16(10, true);
                 this.encType = view.getUint8(513);
-                const format = (wVer >= 23) ? "Unicode" : "ANSI";
+                this.isUnicode = wVer >= 23;
+                const format = this.isUnicode ? "Unicode" : "ANSI";
+                this.nbtEntrySize = this.isUnicode ? 32 : 24;
+                this.bbtEntrySize = this.isUnicode ? 24 : 16;
                 Logger.log(`PST: wVer=${wVer} (${format}), bCryptMethod=${this.encType}`);
 
                 this.nbtRootInfo = {
@@ -119,6 +125,14 @@
                 const lo = view.getUint32(offset, true);
                 const hi = view.getUint32(offset + 4, true);
                 return (BigInt(hi) * 4294967296n) + BigInt(lo);
+            }
+
+            readBid(view, offset) {
+                return this.isUnicode ? this.readU64(view, offset) : BigInt(view.getUint32(offset, true));
+            }
+
+            readIb(view, offset) {
+                return this.isUnicode ? this.readU64(view, offset) : BigInt(view.getUint32(offset, true));
             }
 
             async readBytes(offset, length) {
@@ -155,8 +169,9 @@
                     if (cLevel === 0) {
                         // Leaf
                         for (let i = 0; i < cEnt; i++) {
-                            const nid = Number(this.pst.readU64(view, i * 24));
-                            const bidData = this.pst.readU64(view, i * 24 + 8);
+                            const entryOffset = i * this.pst.nbtEntrySize;
+                            const nid = view.getUint32(entryOffset, true);
+                            const bidData = this.pst.readBid(view, entryOffset + 8);
                             const nidType = nid & 0x1F;
                             if (nidType === 0x04) {
                                 msgs.push({ nid, bidData });
@@ -165,7 +180,8 @@
                     } else {
                         // Branch
                         for (let i = 0; i < cEnt; i++) {
-                            const childIb = this.pst.readU64(view, i * 24 + 16);
+                            const entryOffset = i * this.pst.nbtEntrySize;
+                            const childIb = this.pst.readIb(view, entryOffset + 16);
                             stack.push({ ib: childIb, level: cLevel - 1 });
                         }
                     }
@@ -188,14 +204,16 @@
 
                     if (cLevel === 0) {
                         for (let i = 0; i < cEnt; i++) {
-                            const bid = this.pst.readU64(view, i * 24);
-                            const ib = this.pst.readU64(view, i * 24 + 8);
-                            const cb = Number(view.getUint16(i * 24 + 16, true));
+                            const entryOffset = i * this.pst.bbtEntrySize;
+                            const bid = this.pst.readBid(view, entryOffset);
+                            const ib = this.pst.readIb(view, entryOffset + (this.pst.isUnicode ? 8 : 4));
+                            const cb = Number(view.getUint16(entryOffset + (this.pst.isUnicode ? 16 : 8), true));
                             map.set(String(bid), { ib, cb });
                         }
                     } else {
                         for (let i = 0; i < cEnt; i++) {
-                            const childIb = this.pst.readU64(view, i * 24 + 16);
+                            const entryOffset = i * this.pst.bbtEntrySize;
+                            const childIb = this.pst.readIb(view, entryOffset + (this.pst.isUnicode ? 16 : 8));
                             stack.push(childIb);
                         }
                     }
